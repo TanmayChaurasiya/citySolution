@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Shell } from "@/components/Shell";
 import { useIssues } from "@/lib/store";
 import { DEPARTMENTS, AREAS } from "@/lib/mock-data";
-import { Heatmap } from "@/components/Heatmap";
+import { MapClient } from "@/components/MapClient";
 
 export const Route = createFileRoute("/dashboard")({
   head: () => ({
@@ -55,7 +55,7 @@ function PublicDashboard() {
 
           <div className="panel p-4">
             <div className="label-meta mb-3">heatmap · open issues</div>
-            <Heatmap issues={issues.filter((i) => i.status !== "verified")} height={380} />
+            <MapClient issues={issues.filter((i) => i.status !== "verified")} height={380} />
           </div>
         </div>
 

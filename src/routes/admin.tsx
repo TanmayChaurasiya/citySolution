@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Shell } from "@/components/Shell";
 import { useIssues } from "@/lib/store";
 import { DEPARTMENTS } from "@/lib/mock-data";
-import { Heatmap } from "@/components/Heatmap";
+import { MapClient } from "@/components/MapClient";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [{ title: "Admin — Civic·Ops" }] }),
@@ -38,7 +38,7 @@ function AdminDashboard() {
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 panel p-4">
           <div className="label-meta mb-3">live heatmap · all departments</div>
-          <Heatmap issues={issues} height={420} />
+          <MapClient issues={issues} height={420} fitToIssues />
         </div>
         <div className="panel p-4">
           <div className="label-meta mb-3">department resolution</div>
