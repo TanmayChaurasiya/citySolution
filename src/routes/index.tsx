@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Shell } from "@/components/Shell";
 import { useIssues } from "@/lib/store";
-import { Heatmap } from "@/components/Heatmap";
+import { MapClient } from "@/components/MapClient";
 import { ArrowRight, Camera, MapPin, Users, Wrench, ShieldCheck } from "lucide-react";
 
 export const Route = createFileRoute("/")({
@@ -38,7 +38,7 @@ function Index() {
               <div className="label-meta">live heatmap</div>
               <Link to="/dashboard" className="text-xs text-primary hover:underline">Open dashboard →</Link>
             </div>
-            <Heatmap issues={issues} height={320} />
+            <MapClient issues={issues} height={320} />
           </div>
         </div>
 
