@@ -18,7 +18,7 @@ const ROLES: { id: Role; label: string; icon: React.ReactNode; desc: string }[] 
   { id: "admin", label: "Admin", icon: <Users className="h-4 w-4" />, desc: "City-wide oversight" },
 ];
 
-export default function Login() {
+function Login() {
   const navigate = useNavigate();
   const [role, setRole] = useState<Role>("citizen");
   const [name, setName] = useState("");

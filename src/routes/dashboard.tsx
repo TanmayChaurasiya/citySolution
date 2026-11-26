@@ -26,7 +26,7 @@ function PublicDashboard() {
     return { ...d, total: arr.length, resolved: r, pct: arr.length ? Math.round((r / arr.length) * 100) : 0 };
   });
 
-  const byArea = AREAS.map((a) => ({
+  const byArea = AREAS.slice(0, 8).map((a) => ({
     area: a,
     open: issues.filter((i) => i.area === a && i.status !== "resolved" && i.status !== "verified").length,
   }));
@@ -77,7 +77,7 @@ function PublicDashboard() {
             </div>
           </div>
           <div className="panel p-4">
-            <div className="label-meta mb-3">open by area</div>
+            <div className="label-meta mb-3">open by municipal ward · lucknow</div>
             <div className="space-y-2">
               {byArea.map((a) => (
                 <div key={a.area} className="flex items-center justify-between text-xs">

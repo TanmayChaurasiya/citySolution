@@ -1,0 +1,484 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ----------------------------------------------------
+// ENUMS
+// ----------------------------------------------------
+
+enum UserRole {
+  CITIZEN
+  DEPARTMENT_HEAD
+  WORKER
+  SUPER_ADMIN
+}
+
+enum ComplaintStatus {
+  SUBMITTED
+  RECEIVED
+  ACCEPTED
+  REJECTED
+  ASSIGNED
+  IN_PROGRESS
+  WORK_COMPLETED
+  EVIDENCE_UPLOADED
+  AWAITING_CITIZEN_VERIFICATION
+  CLOSED
+  REOPENED
+}
+
+enum DepartmentRole {
+  PRIMARY
+  SUPPORTING
+}
+
+enum DepartmentTaskStatus {
+  QUEUED
+  ACTIVE
+  ASSIGNED
+  IN_PROGRESS
+  WORK_COMPLETED
+  COMPLETED
+  REJECTED
+  BLOCKED
+}
+
+enum AssignmentStatus {
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  REASSIGNED
+}
+
+enum ImageType {
+  BEFORE
+  AFTER
+  PROGRESS
+}
+
+enum PriorityBand {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum NotificationType {
+  SYSTEM
+  STATUS_UPDATE
+  ASSIGNMENT
+  EVIDENCE
+  VERIFICATION_REQUEST
+  SLA_BREACH
+  REOPENED
+}
+
+// ----------------------------------------------------
+// 1. USERS & PROFILES
+// ----------------------------------------------------
+
+model User {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @unique // unique identifier e.g. mobile or admin username
+  email           String?          @unique
+  passwordHash    String
+  role            UserRole
+  isActive        Boolean          @default(true)
+  isAnonymized    Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  citizenProfile  Citizen?
+  headProfile     DepartmentHead?
+  workerProfile   Worker?
+  refreshTokens   RefreshToken[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]       @relation("AuditActor")
+  assignedTasks   ComplaintAssignment[] @relation("AssignedBy")
+  statusHistories ComplaintStatusHistory[]
+  uploadedImages  ComplaintImage[]
+  sentCommunications DepartmentCommunication[] @relation("CommSender")
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model Citizen {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @unique @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName        String
+  phone           String           @unique
+  areaId          String?          @db.Uuid
+  area            Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  isPhoneVerified Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  complaints      Complaint[]
+  feedbacks       CitizenFeedback[]
+
+  @@index([phone])
+  @@map("citizens")
+}
+
+model DepartmentHead {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @unique @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  departmentId    String           @db.Uuid
+  department      Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([departmentId])
+  @@map("department_heads")
+}
+
+model Worker {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @unique @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workerId        String           @unique // e.g. W-204
+  fullName        String
+  departmentId    String           @db.Uuid
+  department      Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  areaId          String?          @db.Uuid
+  area            Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  isAvailable     Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  assignments     ComplaintAssignment[]
+  locationHistory WorkerLocationHistory[]
+  progressReports WorkerProgressReport[]
+
+  @@index([departmentId, isAvailable])
+  @@index([areaId])
+  @@map("workers")
+}
+
+// ----------------------------------------------------
+// 2. MUNICIPAL DEPARTMENTS & AREAS
+// ----------------------------------------------------
+
+model Department {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            String           @unique // e.g. roads, water, garbage, electricity, drainage
+  label           String           // e.g. Roads & Potholes
+  color           String           // CSS / OKLCH color token
+  description     String?
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  heads           DepartmentHead[]
+  workers         Worker[]
+  complaintDepts  ComplaintDepartment[]
+  assignments     ComplaintAssignment[]
+  primaryComplaints Complaint[]    @relation("PrimaryDepartment")
+  defaultMappings CategoryDepartmentMap[]
+  sentComm        DepartmentCommunication[] @relation("CommFromDept")
+  receivedComm    DepartmentCommunication[] @relation("CommToDept")
+
+  @@map("departments")
+}
+
+model Area {
+  id              String           @id @default(uuid()) @db.Uuid
+  name            String           @unique // e.g. Hazratganj, Gomti Nagar, Alambagh
+  city            String           @default("Lucknow")
+  centroidLat     Float
+  centroidLng     Float
+  boundaryJson    Json             // GeoJSON polygon coordinates approximation
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  citizens        Citizen[]
+  workers         Worker[]
+  complaints      Complaint[]
+
+  @@index([city, name])
+  @@map("areas")
+}
+
+model CategoryDepartmentMap {
+  id                  String       @id @default(uuid()) @db.Uuid
+  category            String       @unique // e.g. pothole, water_leak, garbage_dump
+  label               String       // e.g. Road Pothole
+  defaultDepartmentId String       @db.Uuid
+  defaultDepartment   Department   @relation(fields: [defaultDepartmentId], references: [id], onDelete: Restrict)
+  basePriorityScore   Int          @default(20)
+  isActive            Boolean      @default(true)
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  @@map("category_department_maps")
+}
+
+// ----------------------------------------------------
+// 3. COMPLAINTS & LIFECYCLE
+// ----------------------------------------------------
+
+model Complaint {
+  id                  String           @id @default(uuid()) @db.Uuid
+  complaintId         String           @unique // DB-enforced format: CIV-YYYY-NNNNNN
+  citizenId           String?          @db.Uuid
+  citizen             Citizen?         @relation(fields: [citizenId], references: [id], onDelete: SetNull)
+  title               String
+  description         String
+  lat                 Float
+  lng                 Float
+  areaId              String?          @db.Uuid
+  area                Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  primaryDepartmentId String           @db.Uuid
+  primaryDepartment   Department       @relation("PrimaryDepartment", fields: [primaryDepartmentId], references: [id], onDelete: Restrict)
+  status              ComplaintStatus  @default(SUBMITTED)
+  priorityBand        PriorityBand     @default(MEDIUM)
+  priorityScore       Int              @default(30)
+  priorityBreakdown   Json             // { base, nearbyCount, agePoints, safetyFlag, total }
+  aiCategory          String?
+  aiConfidence        Float?
+  isSafetyHazard      Boolean          @default(false)
+  reopenCount         Int              @default(0)
+  overdueAt           DateTime?
+  acceptedAt          DateTime?
+  closedAt            DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  images              ComplaintImage[]
+  departmentTasks     ComplaintDepartment[]
+  assignments         ComplaintAssignment[]
+  statusHistory       ComplaintStatusHistory[]
+  feedback            CitizenFeedback?
+  progressReports     WorkerProgressReport[]
+  communications      DepartmentCommunication[]
+  workerLocations     WorkerLocationHistory[]
+
+  @@index([status, primaryDepartmentId])
+  @@index([areaId])
+  @@index([createdAt])
+  @@index([lat, lng])
+  @@index([priorityBand])
+  @@map("complaints")
+}
+
+model ComplaintImage {
+  id              String           @id @default(uuid()) @db.Uuid
+  complaintId     String           @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  url             String
+  type            ImageType        @default(BEFORE)
+  uploadedById    String?          @db.Uuid
+  uploadedBy      User?            @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime         @default(now())
+
+  @@index([complaintId, type])
+  @@map("complaint_images")
+}
+
+model ComplaintDepartment {
+  id               String               @id @default(uuid()) @db.Uuid
+  complaintId      String               @db.Uuid
+  complaint        Complaint            @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  departmentId     String               @db.Uuid
+  department       Department           @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  role             DepartmentRole       @default(SUPPORTING)
+  taskStatus       DepartmentTaskStatus @default(QUEUED)
+  priorityRank     Int                  @default(1)
+  priorityScore    Int                  @default(20)
+  assignedWorkerId String?              @db.Uuid
+  workerNotes      String?
+  afterPhoto       String?
+  headRemarks      String?
+  handoverNotes    String?
+  sequenceOrder    Int                  @default(1)
+  completedAt      DateTime?
+  verifiedAt       DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  @@unique([complaintId, departmentId])
+  @@index([departmentId, taskStatus])
+  @@index([complaintId, priorityRank])
+  @@map("complaint_departments")
+}
+
+model ComplaintAssignment {
+  id              String           @id @default(uuid()) @db.Uuid
+  complaintId     String           @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  departmentId    String           @db.Uuid
+  department      Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  workerId        String           @db.Uuid
+  worker          Worker           @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  assignedById    String?          @db.Uuid
+  assignedBy      User?            @relation("AssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+  status          AssignmentStatus @default(ASSIGNED)
+  remarks         String?
+  assignedAt      DateTime         @default(now())
+  completedAt     DateTime?
+
+  @@index([workerId, status])
+  @@index([complaintId])
+  @@map("complaint_assignments")
+}
+
+model ComplaintStatusHistory {
+  id              String           @id @default(uuid()) @db.Uuid
+  complaintId     String           @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  fromStatus      ComplaintStatus?
+  toStatus        ComplaintStatus
+  actorId         String?          @db.Uuid
+  actor           User?            @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  remarks         String?
+  createdAt       DateTime         @default(now())
+
+  @@index([complaintId, createdAt])
+  @@map("complaint_status_histories")
+}
+
+model WorkerProgressReport {
+  id              String           @id @default(uuid()) @db.Uuid
+  complaintId     String           @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  workerId        String           @db.Uuid
+  worker          Worker           @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  notes           String
+  images          Json?            // string array of image URLs
+  createdAt       DateTime         @default(now())
+
+  @@index([complaintId, workerId])
+  @@map("worker_progress_reports")
+}
+
+model CitizenFeedback {
+  id              String           @id @default(uuid()) @db.Uuid
+  complaintId     String           @unique @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  citizenId       String?          @db.Uuid
+  citizen         Citizen?         @relation(fields: [citizenId], references: [id], onDelete: SetNull)
+  isResolved      Boolean
+  rating          Int?             // 1-5 stars
+  comment         String?
+  photoUrl        String?
+  createdAt       DateTime         @default(now())
+
+  @@map("citizen_feedbacks")
+}
+
+model WorkerLocationHistory {
+  id              String           @id @default(uuid()) @db.Uuid
+  workerId        String           @db.Uuid
+  worker          Worker           @relation(fields: [workerId], references: [id], onDelete: Restrict)
+  complaintId     String           @db.Uuid
+  complaint       Complaint        @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  lat             Float
+  lng             Float
+  recordedAt      DateTime         @default(now())
+
+  @@index([workerId, complaintId, recordedAt])
+  @@map("worker_location_histories")
+}
+
+// ----------------------------------------------------
+// 4. COMMUNICATION & NOTIFICATIONS
+// ----------------------------------------------------
+
+model DepartmentCommunication {
+  id                String       @id @default(uuid()) @db.Uuid
+  complaintId       String       @db.Uuid
+  complaint         Complaint    @relation(fields: [complaintId], references: [id], onDelete: Cascade)
+  fromDepartmentId  String       @db.Uuid
+  fromDepartment    Department   @relation("CommFromDept", fields: [fromDepartmentId], references: [id], onDelete: Restrict)
+  toDepartmentId    String       @db.Uuid
+  toDepartment      Department   @relation("CommToDept", fields: [toDepartmentId], references: [id], onDelete: Restrict)
+  senderId          String?      @db.Uuid
+  sender            User?        @relation("CommSender", fields: [senderId], references: [id], onDelete: SetNull)
+  message           String
+  createdAt         DateTime     @default(now())
+
+  @@index([complaintId, createdAt])
+  @@map("department_communications")
+}
+
+model Notification {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  message         String
+  type            NotificationType @default(SYSTEM)
+  isRead          Boolean          @default(false)
+  link            String?
+  createdAt       DateTime         @default(now())
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+// ----------------------------------------------------
+// 5. SECURITY, AUDIT & CONFIGURATION
+// ----------------------------------------------------
+
+model OTPVerification {
+  id              String           @id @default(uuid()) @db.Uuid
+  phone           String
+  otpHash         String
+  attempts        Int              @default(0)
+  expiresAt       DateTime
+  isVerified      Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+
+  @@index([phone, isVerified])
+  @@map("otp_verifications")
+}
+
+model RefreshToken {
+  id              String           @id @default(uuid()) @db.Uuid
+  userId          String           @db.Uuid
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash       String           @unique
+  expiresAt       DateTime
+  isRevoked       Boolean          @default(false)
+  createdAt       DateTime         @default(now())
+
+  @@index([userId, isRevoked])
+  @@map("refresh_tokens")
+}
+
+model PriorityRule {
+  id              String           @id @default(uuid()) @db.Uuid
+  category        String           @unique
+  baseScore       Int              @default(20)
+  modifiers       Json             // { nearbyMultiplier: 5, maxNearby: 20, agePerDay: 2, maxAge: 20, safetyBonus: 20 }
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@map("priority_rules")
+}
+
+model AuditLog {
+  id              String           @id @default(uuid()) @db.Uuid
+  actorId         String?          @db.Uuid
+  actor           User?            @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action          String           // e.g. ADMIN_OVERRIDE, REASSIGN_WORKER, REJECT_COMPLAINT
+  entityType      String           // Complaint, User, Department, PriorityRule
+  entityId        String
+  previousState   Json?
+  newState        Json?
+  ipAddress       String?
+  createdAt       DateTime         @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

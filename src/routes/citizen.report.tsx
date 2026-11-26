@@ -2,8 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Shell } from "@/components/Shell";
 import { useState } from "react";
 import { DEPARTMENTS, type Department, AREAS } from "@/lib/mock-data";
-import { issuesStore, useSession } from "@/lib/store";
-import { Sparkles, MapPin, Loader2, Upload } from "lucide-react";
+import { issuesStore, useSession, generateSequentialTasks } from "@/lib/store";
+import { Sparkles, MapPin, Loader2, Upload, ArrowRight, Layers, ShieldAlert } from "lucide-react";
 
 export const Route = createFileRoute("/citizen/report")({
   head: () => ({ meta: [{ title: "Report an issue — Civic·Ops" }] }),
@@ -46,15 +46,34 @@ function ReportIssue() {
   };
 
   const captureGps = () => {
-    // mock GPS — random within bounds; real geolocation would need permission
+    // Geolocation with Lucknow fallback coordinates
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
-        () => setCoords({ lat: 20 + Math.random() * 70, lng: 15 + Math.random() * 75 }),
-        () => setCoords({ lat: 20 + Math.random() * 70, lng: 15 + Math.random() * 75 }),
+        (pos) => {
+          // If within Lucknow vicinity, use actual device position
+          if (pos.coords.latitude >= 25 && pos.coords.latitude <= 28) {
+            setCoords({ lat: Number(pos.coords.latitude.toFixed(4)), lng: Number(pos.coords.longitude.toFixed(4)) });
+          } else {
+            // Lucknow central default with slight realistic jitter
+            setCoords({
+              lat: Number((26.8467 + (Math.random() - 0.5) * 0.04).toFixed(4)),
+              lng: Number((80.9462 + (Math.random() - 0.5) * 0.05).toFixed(4)),
+            });
+          }
+        },
+        () => {
+          setCoords({
+            lat: Number((26.8467 + (Math.random() - 0.5) * 0.04).toFixed(4)),
+            lng: Number((80.9462 + (Math.random() - 0.5) * 0.05).toFixed(4)),
+          });
+        },
         { timeout: 1500 },
       );
     } else {
-      setCoords({ lat: 20 + Math.random() * 70, lng: 15 + Math.random() * 75 });
+      setCoords({
+        lat: Number((26.8467 + (Math.random() - 0.5) * 0.04).toFixed(4)),
+        lng: Number((80.9462 + (Math.random() - 0.5) * 0.05).toFixed(4)),
+      });
     }
   };
 
@@ -67,25 +86,42 @@ function ReportIssue() {
     if (!departments.length) return alert("Pick at least one category");
     setSubmitting(true);
     const id = `CIV-${Math.floor(1100 + Math.random() * 8000)}`;
-    const c = coords ?? { lat: 50, lng: 50 };
+    const c = coords ?? { lat: 26.8467, lng: 80.9462 };
+    
+    // Auto-generate prioritized sequential workflow for multi-department complaints
+    const seqTasks = departments.length > 1 ? generateSequentialTasks(departments, description) : undefined;
+    const primDept = seqTasks ? seqTasks[0].department : (aiResult?.dept ?? departments[0]);
+    const initPriority = seqTasks && seqTasks[0].priorityScore >= 70 ? "high" : seqTasks && seqTasks[0].priorityScore >= 40 ? "medium" : "low";
+
     issuesStore.add({
       id,
       title: description.split("\n")[0].slice(0, 60) || "Issue reported",
       departments,
-      primaryDepartment: aiResult?.dept ?? departments[0],
+      primaryDepartment: primDept,
+      departmentTasks: seqTasks,
       status: "submitted",
       area,
       lat: c.lat,
       lng: c.lng,
       reportedBy: session?.name ?? "Citizen",
       reportedAt: new Date().toISOString(),
-      beforePhoto: EMOJI_FOR[aiResult?.dept ?? departments[0]],
-      priority: "medium",
-      aiConfidence: aiResult?.conf ?? 0.75,
+      beforePhoto: photo || EMOJI_FOR[primDept],
+      priority: initPriority,
+      aiConfidence: aiResult?.conf ?? 0.85,
       description,
+      statusHistory: [
+        {
+          status: "submitted",
+          actor: session?.name ?? "Citizen",
+          timestamp: new Date().toISOString(),
+          remarks: seqTasks ? `Multi-department complaint lodged with ${seqTasks.length} sequential execution tasks` : "Complaint submitted",
+        }
+      ]
     });
     setTimeout(() => navigate({ to: "/citizen/$id", params: { id } }), 400);
   };
+
+  const previewTasks = departments.length > 1 ? generateSequentialTasks(departments, description) : [];
 
   return (
     <Shell title="Report an issue" subtitle="Upload a photo, pick categories, capture location. AI suggests the most likely department."
@@ -179,6 +215,38 @@ function ReportIssue() {
               </div>
             )}
           </div>
+
+          {previewTasks.length > 1 && (
+            <div className="panel p-4 border-primary/40 bg-surface-elevated space-y-2">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-primary" />
+                <span className="text-xs font-semibold">Sequential Resolution Plan</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Ranked by severity & urgency. Tasks activate one-by-one; each verifies before next begins.
+              </p>
+              <div className="space-y-1.5 pt-1">
+                {previewTasks.map((t, idx) => (
+                  <div key={t.department} className="flex items-center justify-between text-xs p-1.5 rounded bg-surface border border-border">
+                    <span className="flex items-center gap-2 font-mono">
+                      <span className="w-4 h-4 rounded-full bg-primary/20 text-primary text-[10px] grid place-items-center font-bold">
+                        {idx + 1}
+                      </span>
+                      <span>{DEPARTMENTS.find((d) => d.id === t.department)?.label}</span>
+                    </span>
+                    <span className="flex items-center gap-1 font-mono text-[10px]">
+                      <span className="text-muted-foreground">Score {t.priorityScore}</span>
+                      {idx === 0 ? (
+                        <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary font-bold">1st ACTIVE</span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">QUEUED</span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
